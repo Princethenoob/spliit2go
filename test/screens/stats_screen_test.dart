@@ -129,9 +129,16 @@ void main() {
     expect(find.text('The group'), findsOneWidget);
     expect(find.text('Total group spending'), findsOneWidget);
     expect(find.text('\$170.00'), findsOneWidget); // group total
-    expect(find.text('Settling up is not spending, so settlements are left out of every figure here.'),
-        findsOneWidget);
-    for (final gone in ['Summary', 'Totals', 'Average expense', 'Largest expense', 'Active span', 'You paid', 'Your share']) {
+    expect(find.text('Settling up is not spending, so settlements are left out of every figure here.'), findsOneWidget);
+    for (final gone in [
+      'Summary',
+      'Totals',
+      'Average expense',
+      'Largest expense',
+      'Active span',
+      'You paid',
+      'Your share'
+    ]) {
       expect(find.text(gone), findsNothing, reason: gone);
     }
     // Category name resolved via the live fetch.
@@ -156,8 +163,7 @@ void main() {
     // The group, daily burn rate, by category, fair share, by participant.
     expect(find.byType(GroupedSection), findsNWidgets(5));
     expect(find.byType(Card), findsNothing);
-    expect(
-        tester.getTopLeft(find.textContaining('Settling up is not spending')).dy,
+    expect(tester.getTopLeft(find.textContaining('Settling up is not spending')).dy,
         greaterThan(tester.getBottomLeft(find.text('\$170.00')).dy));
     // Drift's watch() stream (issue #47) schedules an internal
     // debounce/reconnect Timer when a subscriber cancels, which
@@ -170,8 +176,7 @@ void main() {
   });
 
   // #132: offline, names used to be id-based ("Category 9").
-  testWidgets('offline before the list was ever read, names come from Spliit\'s seeded list',
-      (tester) async {
+  testWidgets('offline before the list was ever read, names come from Spliit\'s seeded list', (tester) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -199,7 +204,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
   });
 
-
   testWidgets('a category missing from the server\'s list gets an id-based label', (tester) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1.0;
@@ -207,8 +211,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final db = await dbWithExpenses();
     addTearDown(db.close);
-    await db.replaceCategories('https://example.test',
-        const [Category(id: 0, name: 'General', grouping: 'Uncategorized')]);
+    await db
+        .replaceCategories('https://example.test', const [Category(id: 0, name: 'General', grouping: 'Uncategorized')]);
     final client = SpliitClient(
       baseUrl: 'https://example.test',
       httpClient: MockClient((req) async => throw http.ClientException('offline')),
@@ -279,8 +283,8 @@ void main() {
         date: DateTime.utc(2026, 9, 1),
       );
 
-  Finder headline(String amount) => find.byWidgetPredicate(
-      (w) => w is Money && w.value == amount && w.size == MoneySize.hero);
+  Finder headline(String amount) =>
+      find.byWidgetPredicate((w) => w is Money && w.value == amount && w.size == MoneySize.hero);
 
   testWidgets('the group total leaves settlements out (#103)', (tester) async {
     final db = AppDatabase(NativeDatabase.memory());
@@ -320,8 +324,7 @@ void main() {
 
   // The old Summary card overflowed on a phone (#103's first screenshot).
   for (final (label, locale) in [('English', const Locale('en')), ('French', const Locale('fr'))]) {
-    testWidgets('$label at double text size on a narrow phone: the group section fits (#103)',
-        (tester) async {
+    testWidgets('$label at double text size on a narrow phone: the group section fits (#103)', (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1;
       tester.platformDispatcher.textScaleFactorTestValue = 2.0;
@@ -337,7 +340,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1));
     });
   }
-
 
   // The analytics: a date range that drives every section, and a
   // category's drill-down.

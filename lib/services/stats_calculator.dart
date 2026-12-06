@@ -44,9 +44,8 @@ class CategorySpending {
 }
 
 /// The group's total non-settlement spending, in cents.
-int totalGroupSpendingCents(List<Expense> expenses) => expenses
-    .where((e) => !e.isSettlement)
-    .fold(0, (sum, e) => sum + e.amountCents);
+int totalGroupSpendingCents(List<Expense> expenses) =>
+    expenses.where((e) => !e.isSettlement).fold(0, (sum, e) => sum + e.amountCents);
 
 /// For every participant: how much they paid, how many expenses they
 /// paid for, and their total share of the group's spending -- mirrors
