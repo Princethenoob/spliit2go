@@ -316,10 +316,11 @@
       }
     }
   },
+  "statsRangeLabel": "Date range",
   "statsRangeAllTime": "All time",
   "statsRangeToday": "Today",
-  "statsRangeLast7Days": "Last 7 days",
-  "statsRangeCustom": "Custom range",
+  "statsRangeLast7Days": "7 days",
+  "statsRangeCustom": "Custom",
   "statsRangeCustomValue": "{start} – {end}",
   "@statsRangeCustomValue": {
     "description": "The Custom range chip once a range is picked: its first and last day.",
@@ -334,7 +335,7 @@
   },
   "statsRangeEmptyTitle": "No spending in this range",
   "statsRangeEmptyBody": "Pick another date range to see its stats.",
-  "statsChangeUp": "▲ {percent}",
+  "statsChangeUp": "+{percent}",
   "@statsChangeUp": {
     "description": "A rise on the previous period, as a percentage.",
     "placeholders": {
@@ -343,7 +344,7 @@
       }
     }
   },
-  "statsChangeDown": "▼ {percent}",
+  "statsChangeDown": "−{percent}",
   "@statsChangeDown": {
     "description": "A fall on the previous period, as a percentage.",
     "placeholders": {

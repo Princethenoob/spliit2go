@@ -17,6 +17,8 @@ import 'package:spliit2go/models/expense.dart';
 import 'package:spliit2go/models/group.dart';
 import 'package:spliit2go/screens/stats_expenses_screen.dart';
 import 'package:spliit2go/screens/stats_screen.dart';
+import 'package:spliit2go/services/group_analytics.dart';
+import 'package:spliit2go/widgets/segmented_pill.dart';
 import 'package:spliit2go/widgets/stats_charts.dart';
 import 'package:spliit2go/sync/outbox.dart';
 import 'package:spliit2go/widgets/money.dart';
@@ -160,9 +162,9 @@ void main() {
     expect(labelOf('Bea').monogram, isA<Monogram>());
     final groceries = find.ancestor(of: find.text('Groceries'), matching: find.byType(MonogramLabel));
     expect((tester.widget<MonogramLabel>(groceries.last).monogram as CategoryIconGlyph).category?.name, 'Groceries');
-    // The group, highlights (Groceries is 53% of spending), by category,
+    // Range, The group, highlights (Groceries is 53% of spending), by category,
     // by participant. No "You" section because activeUserId is null.
-    expect(find.byType(GroupedSection), findsNWidgets(4));
+    expect(find.byType(GroupedSection), findsNWidgets(5));
     expect(find.byType(Card), findsNothing);
     expect(tester.getTopLeft(find.textContaining('Settling up is not spending')).dy,
         greaterThan(tester.getBottomLeft(find.text('\$170.00')).dy));
@@ -381,14 +383,15 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
-  testWidgets('the range chips drive every section', (tester) async {
+  testWidgets('the range pill drives every section', (tester) async {
     tallView(tester);
     final db = await rangedDb();
     addTearDown(db.close);
     await pumpStats(tester, db);
 
-    for (final chip in ['All time', 'Today', 'Last 7 days', 'Custom range']) {
-      expect(find.widgetWithText(ChoiceChip, chip), findsOneWidget, reason: chip);
+    expect(find.byType(SegmentedPill<StatsRangePreset>), findsOneWidget);
+    for (final label in ['All time', 'Today', '7 days', 'Custom']) {
+      expect(find.text(label), findsOneWidget, reason: label);
     }
     expect(headline('\$110.00'), findsOneWidget);
     expect(find.text('Per active day'), findsOneWidget);
@@ -397,18 +400,18 @@ void main() {
     expect(find.text('Highlights'), findsOneWidget);
     expect(find.text('Movies'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Last 7 days'));
+    await tester.tap(find.text('7 days'));
     await tester.pumpAndSettle();
     expect(headline('\$40.00'), findsOneWidget);
     // Movies was 30 days ago: out of the range, and out of the list.
     expect(find.text('Movies'), findsNothing);
     expect(find.text('Top category: Groceries'), findsNWidgets(2));
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Today'));
+    await tester.tap(find.text('Today'));
     await tester.pumpAndSettle();
     expect(headline('\$40.00'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'All time'));
+    await tester.tap(find.text('All time'));
     await tester.pumpAndSettle();
     expect(headline('\$110.00'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -444,11 +447,11 @@ void main() {
     expect(find.text('You paid'), findsOneWidget);
     expect(find.text('Your share'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Last 7 days'));
+    await tester.tap(find.text('7 days'));
     await tester.pumpAndSettle();
     // $60 vs $40 = +50% on the previous 7 days.
-    expect(find.text('▲ 50% vs the previous 7 days'), findsOneWidget);
-    expect(find.text('100% · ▲ 50%'), findsOneWidget);
+    expect(find.text('+50% vs the previous 7 days'), findsOneWidget);
+    expect(find.text('100% · +50%'), findsOneWidget);
     expect(find.text("You've paid \$30.00 more than your share"), findsOneWidget);
 
     // Tapping the over-share highlight opens what Alex paid in this range.
@@ -477,7 +480,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
   });
 
-  testWidgets('a range with no spending says so, and keeps the chips', (tester) async {
+  testWidgets('a range with no spending says so, and keeps the range control', (tester) async {
     tallView(tester);
     final now = DateTime.now();
     final db = AppDatabase(NativeDatabase.memory());
@@ -485,30 +488,32 @@ void main() {
     await db.replaceServerExpenses('g1', [dated('old', 6000, DateTime(now.year, now.month, now.day - 30))]);
     await pumpStats(tester, db);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Today'));
+    await tester.tap(find.text('Today'));
     await tester.pumpAndSettle();
     expect(find.text('No spending in this range'), findsOneWidget);
     expect(find.text('No expenses yet.'), findsNothing);
-    expect(find.byType(GroupedSection), findsNothing);
-    expect(find.widgetWithText(ChoiceChip, 'All time'), findsOneWidget);
+    // Only the range card stays; all analytics sections are hidden.
+    expect(find.byType(GroupedSection), findsOneWidget);
+    expect(find.text('All time'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 1));
   });
 
-  testWidgets('Custom range opens the date range picker', (tester) async {
+  testWidgets('Custom opens the date range picker', (tester) async {
     tallView(tester);
     final db = await rangedDb();
     addTearDown(db.close);
     await pumpStats(tester, db);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Custom range'));
+    await tester.tap(find.text('Custom'));
     await tester.pumpAndSettle();
     expect(find.byType(DateRangePickerDialog), findsOneWidget);
     // Closing it without a range leaves the one there was.
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
     expect(find.byType(DateRangePickerDialog), findsNothing);
-    expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All time')).selected, isTrue);
+    expect(tester.widget<SegmentedPill<StatsRangePreset>>(find.byType(SegmentedPill<StatsRangePreset>)).selected,
+        StatsRangePreset.allTime);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 1));
   });
@@ -519,7 +524,7 @@ void main() {
     addTearDown(db.close);
     await pumpStats(tester, db);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Last 7 days'));
+    await tester.tap(find.text('7 days'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Groceries'));
     await tester.pumpAndSettle();
@@ -532,7 +537,7 @@ void main() {
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ChoiceChip, 'All time'));
+    await tester.tap(find.text('All time'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Groceries'));
     await tester.pumpAndSettle();

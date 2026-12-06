@@ -11,6 +11,7 @@ import '../models/expense.dart';
 import '../models/group.dart';
 import '../services/group_analytics.dart';
 import '../sync/outbox.dart';
+import '../widgets/bottom_inset.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/expense_list.dart';
 import 'expense_details_sheet.dart';
@@ -66,30 +67,32 @@ class _StatsExpensesScreenState extends State<StatsExpensesScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
-      body: StreamBuilder<List<ExpenseRow>>(
-        stream: _expensesStream,
-        builder: (context, snapshot) {
-          final rows = snapshot.data;
-          if (rows == null) return const Center(child: CircularProgressIndicator());
-          final expenses = widget.select(GroupAnalytics(
-            participants: widget.group.participants,
-            expenses: rows.map(widget.db.rowToExpense).toList(),
-            range: widget.range,
-            today: DateTime.now(),
-          ));
-          if (expenses.isEmpty) {
-            return EmptyState(icon: LucideIcons.chartPie, title: context.l10n.statsExpensesEmpty);
-          }
-          return ExpenseDateList(
-            expenses: expenses,
-            currency: widget.group.currency,
-            decimalDigits: widget.group.decimalDigits,
-            categoryFor: _categoryFor,
-            participants: widget.group.participants,
-            activeUserId: widget.activeUserId,
-            onTap: _openExpenseDetails,
-          );
-        },
+      body: AboveBottomBar(
+        child: StreamBuilder<List<ExpenseRow>>(
+          stream: _expensesStream,
+          builder: (context, snapshot) {
+            final rows = snapshot.data;
+            if (rows == null) return const Center(child: CircularProgressIndicator());
+            final expenses = widget.select(GroupAnalytics(
+              participants: widget.group.participants,
+              expenses: rows.map(widget.db.rowToExpense).toList(),
+              range: widget.range,
+              today: DateTime.now(),
+            ));
+            if (expenses.isEmpty) {
+              return EmptyState(icon: LucideIcons.chartPie, title: context.l10n.statsExpensesEmpty);
+            }
+            return ExpenseDateList(
+              expenses: expenses,
+              currency: widget.group.currency,
+              decimalDigits: widget.group.decimalDigits,
+              categoryFor: _categoryFor,
+              participants: widget.group.participants,
+              activeUserId: widget.activeUserId,
+              onTap: _openExpenseDetails,
+            );
+          },
+        ),
       ),
     );
   }

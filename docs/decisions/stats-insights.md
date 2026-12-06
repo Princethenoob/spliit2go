@@ -6,7 +6,7 @@ The first release's Stats tab ([stats-screen.md](stats-screen.md)) kept the scre
 
 ## Decisions
 
-1. **One date range drives every section.** All time, Today, Last 7 days, and Custom range (Material's date range picker) sit in a single horizontally scrollable chip row so they never wrap into two rows on a narrow phone. Reimbursements (`Expense.isSettlement`) are excluded from every figure, matching `stats_calculator.dart` and `spliit-web`.
+1. **One date range drives every section.** All time, Today, 7 days, and Custom (Material's date range picker) use the app's own `SegmentedPill` inside a `GroupedSection` card, automatically falling back to `MenuRow` when a locale or large text scale doesn't fit (matching `SplitCard` and `ui-theme.md`). Reimbursements (`Expense.isSettlement`) are excluded from every figure, matching `stats_calculator.dart` and `spliit-web`.
 2. **Compact "The group" card instead of a separate burn-rate section.** Under the hero total sits the change against the immediately preceding period of equal length (hidden for All time, when the previous period had no spending, or when the rounded change is 0%), three small figures (`Per active day`, `Per person`, `Expenses`), and a compact daily spending bar strip (`fl_chart`). Days with no spending do not dilute the per-active-day average, while the bar strip renders every day in the range so quiet days are visible.
 3. **Ranked plain-language Highlights, each tappable.** `computeHighlights` (`lib/services/stats_insights.dart`) runs fixed, unit-tested rules over `GroupAnalytics` and surfaces at most four notable findings in priority order:
    - Who has paid furthest beyond their share (`>= 10%` of spending) → opens what they paid in the range.

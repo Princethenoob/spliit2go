@@ -19,6 +19,7 @@ import '../sync/outbox.dart';
 import '../theme.dart';
 import '../utils/date_format.dart';
 import '../utils/money.dart';
+import '../widgets/app_menu.dart';
 import '../widgets/bottom_inset.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/empty_state.dart';
@@ -27,6 +28,7 @@ import '../widgets/grouped_section.dart';
 import '../widgets/label_and_value.dart';
 import '../widgets/money.dart';
 import '../widgets/participant_colors.dart';
+import '../widgets/segmented_pill.dart';
 import '../widgets/stats_charts.dart';
 import '../widgets/text_scaled.dart';
 import 'expense_details_sheet.dart';
@@ -160,7 +162,7 @@ class _StatsScreenState extends State<StatsScreen> {
           }
         }
         if (widget.embedded) return body;
-        return Scaffold(appBar: AppBar(title: Text(context.l10n.statsTitle)), body: body);
+        return Scaffold(appBar: AppBar(title: Text(context.l10n.statsTitle)), body: AboveBottomBar(child: body));
       },
     );
   }
@@ -195,42 +197,81 @@ class _StatsScreenState extends State<StatsScreen> {
 
   // --- The date range ---
 
+  /// The app's own segmented pill (split_card.dart / ui-theme.md), falling
+  /// back to a [MenuRow] when a locale or large text makes a label wider
+  /// than its segment. When a custom range is active, a second row under it
+  /// shows the chosen dates and re-opens the picker on tap.
   Widget _rangeChips(BuildContext context, GroupAnalytics analytics) {
     final l10n = context.l10n;
-    Widget chip(StatsRangePreset preset, String label, VoidCallback onSelected) => ChoiceChip(
-          label: Text(label),
-          selected: _range.preset == preset,
-          onSelected: (_) => onSelected(),
-        );
-    void select(StatsDateRange range) {
-      if (range != _range) setState(() => _range = range);
+    String labelOf(StatsRangePreset preset) => switch (preset) {
+          StatsRangePreset.allTime => l10n.statsRangeAllTime,
+          StatsRangePreset.today => l10n.statsRangeToday,
+          StatsRangePreset.last7Days => l10n.statsRangeLast7Days,
+          StatsRangePreset.custom => l10n.statsRangeCustom,
+        };
+    void choose(StatsRangePreset preset) {
+      switch (preset) {
+        case StatsRangePreset.allTime:
+          if (_range != const StatsDateRange.allTime()) setState(() => _range = const StatsDateRange.allTime());
+        case StatsRangePreset.today:
+          if (_range != const StatsDateRange.today()) setState(() => _range = const StatsDateRange.today());
+        case StatsRangePreset.last7Days:
+          if (_range != const StatsDateRange.last7Days()) setState(() => _range = const StatsDateRange.last7Days());
+        case StatsRangePreset.custom:
+          _pickRange(analytics.today);
+      }
     }
 
-    // One row that scrolls sideways rather than wraps, so the range takes
-    // one line however long its labels are.
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(GroupedSection.inset, 0, GroupedSection.inset, GroupedSection.spacing),
-      child: Row(
-        spacing: 8,
-        children: [
-          chip(StatsRangePreset.allTime, l10n.statsRangeAllTime, () => select(const StatsDateRange.allTime())),
-          chip(StatsRangePreset.today, l10n.statsRangeToday, () => select(const StatsDateRange.today())),
-          chip(StatsRangePreset.last7Days, l10n.statsRangeLast7Days, () => select(const StatsDateRange.last7Days())),
-          // Picked again on every tap, so a chosen range can be changed.
-          chip(StatsRangePreset.custom, _customLabel(context, analytics.today), () => _pickRange(analytics.today)),
-        ],
-      ),
+    final pill = SegmentedPill<StatsRangePreset>(
+      segments: {for (final preset in StatsRangePreset.values) preset: labelOf(preset)},
+      selected: _range.preset,
+      tapPadding: const EdgeInsets.symmetric(vertical: 6),
+      onChanged: choose,
+    );
+    const pillInset = EdgeInsets.symmetric(horizontal: 10);
+    final customLabel = _customValueLabel(context, analytics.today);
+    final muted = SpliitColors.of(context).secondaryContent;
+
+    return GroupedSection(
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) => pill.fits(context, constraints.maxWidth - pillInset.horizontal)
+              ? Padding(padding: pillInset, child: pill)
+              : MenuRow(
+                  title: Text(l10n.statsRangeLabel),
+                  value: Text(
+                    _range.preset == StatsRangePreset.custom && customLabel != null
+                        ? customLabel
+                        : labelOf(_range.preset),
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: muted),
+                  ),
+                  items: [
+                    for (final preset in StatsRangePreset.values)
+                      AppMenuItem(
+                        label: labelOf(preset),
+                        checked: preset == _range.preset,
+                        onSelected: () => choose(preset),
+                      ),
+                  ],
+                ),
+        ),
+        if (customLabel != null)
+          GroupedRow(
+            title: MonogramLabel(
+              monogram: _badge(context, LucideIcons.calendarSearch),
+              name: Text(customLabel),
+            ),
+            onTap: () => _pickRange(analytics.today),
+          ),
+      ],
     );
   }
 
-  /// "Custom range" until one is picked, then its first and last day,
-  /// with the year only when it isn't this one.
-  String _customLabel(BuildContext context, DateTime today) {
+  /// A custom range's formatted bounds ("Dec 1 – Dec 5"), with the year only
+  /// when it isn't this one; null when a preset is active.
+  String? _customValueLabel(BuildContext context, DateTime today) {
     final start = _range.start, end = _range.end;
-    if (_range.preset != StatsRangePreset.custom || start == null || end == null) {
-      return context.l10n.statsRangeCustom;
-    }
+    if (_range.preset != StatsRangePreset.custom || start == null || end == null) return null;
     final locale = context.regionalDateLocale;
     final withYear = start.year != today.year || end.year != today.year;
     return context.l10n.statsRangeCustomValue(
@@ -267,7 +308,7 @@ class _StatsScreenState extends State<StatsScreen> {
     final theme = Theme.of(context);
     final l10n = context.l10n;
     final total = analytics.totalCents;
-    final muted = theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final muted = theme.textTheme.bodyMedium?.copyWith(color: SpliitColors.of(context).secondaryContent);
     final change = _totalChangeLabel(context, analytics);
     return GroupedSection(
       caption: l10n.statsSectionGroup,
@@ -283,7 +324,8 @@ class _StatsScreenState extends State<StatsScreen> {
               Money(_money(total.abs()), size: MoneySize.hero),
               if (change != null) ...[
                 const SizedBox(height: 2),
-                Text(change, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                Text(change,
+                    style: theme.textTheme.bodySmall?.copyWith(color: SpliitColors.of(context).secondaryContent)),
               ],
               const SizedBox(height: 16),
               Wrap(
@@ -315,13 +357,13 @@ class _StatsScreenState extends State<StatsScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        Text(label, style: theme.textTheme.bodySmall?.copyWith(color: SpliitColors.of(context).secondaryContent)),
         value,
       ],
     );
   }
 
-  /// "▲ 32% vs the previous 7 days", or null with nothing to compare with
+  /// "+32% vs the previous 7 days", or null with nothing to compare with
   /// or when the change rounds to 0%.
   String? _totalChangeLabel(BuildContext context, GroupAnalytics analytics) {
     final fraction = analytics.totalChangeFraction;
@@ -396,10 +438,25 @@ class _StatsScreenState extends State<StatsScreen> {
         ),
     };
     return GroupedRow(
-      leading: Icon(icon, size: context.textScaled(24), color: Theme.of(context).colorScheme.primary),
-      title: Text(text),
+      title: MonogramLabel(monogram: _badge(context, icon), name: Text(text)),
       navigates: opensScreen,
       onTap: onTap,
+    );
+  }
+
+  /// A 24pt circular icon badge matching [Monogram] and [CategoryIconGlyph]'s
+  /// size and first-line alignment (ui-theme.md, items 20–21), tinted in the
+  /// app's soft accent like [EmptyState].
+  Widget _badge(BuildContext context, IconData icon) {
+    final size = context.textScaled(24);
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: SpliitColors.of(context).brandAccentSoft, shape: BoxShape.circle),
+        child: Icon(icon, size: size * 0.58, color: Theme.of(context).colorScheme.primary),
+      ),
     );
   }
 
