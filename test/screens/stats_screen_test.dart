@@ -15,7 +15,7 @@ import 'package:spliit2go/main.dart' show spliit2goAppBuilder;
 import 'package:spliit2go/models/category.dart';
 import 'package:spliit2go/models/expense.dart';
 import 'package:spliit2go/models/group.dart';
-import 'package:spliit2go/screens/category_expenses_screen.dart';
+import 'package:spliit2go/screens/stats_expenses_screen.dart';
 import 'package:spliit2go/screens/stats_screen.dart';
 import 'package:spliit2go/widgets/stats_charts.dart';
 import 'package:spliit2go/sync/outbox.dart';
@@ -160,8 +160,9 @@ void main() {
     expect(labelOf('Bea').monogram, isA<Monogram>());
     final groceries = find.ancestor(of: find.text('Groceries'), matching: find.byType(MonogramLabel));
     expect((tester.widget<MonogramLabel>(groceries.last).monogram as CategoryIconGlyph).category?.name, 'Groceries');
-    // The group, daily burn rate, by category, fair share, by participant.
-    expect(find.byType(GroupedSection), findsNWidgets(5));
+    // The group, highlights (Groceries is 53% of spending), by category,
+    // by participant. No "You" section because activeUserId is null.
+    expect(find.byType(GroupedSection), findsNWidgets(4));
     expect(find.byType(Card), findsNothing);
     expect(tester.getTopLeft(find.textContaining('Settling up is not spending')).dy,
         greaterThan(tester.getBottomLeft(find.text('\$170.00')).dy));
@@ -257,7 +258,7 @@ void main() {
   });
 
   Future<void> pumpStats(WidgetTester tester, AppDatabase db,
-      {Locale locale = const Locale('en'), TransitionBuilder? builder}) async {
+      {Locale locale = const Locale('en'), TransitionBuilder? builder, String? activeUserId}) async {
     final client = SpliitClient(
       baseUrl: 'https://example.test',
       httpClient: MockClient((req) async => throw http.ClientException('offline')),
@@ -267,7 +268,13 @@ void main() {
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       builder: builder,
-      home: StatsScreen(client: client, db: db, outbox: Outbox(db, client, groupId: 'g1'), group: group),
+      home: StatsScreen(
+        client: client,
+        db: db,
+        outbox: Outbox(db, client, groupId: 'g1'),
+        group: group,
+        activeUserId: activeUserId,
+      ),
     ));
     await tester.pumpAndSettle();
   }
@@ -384,15 +391,15 @@ void main() {
       expect(find.widgetWithText(ChoiceChip, chip), findsOneWidget, reason: chip);
     }
     expect(headline('\$110.00'), findsOneWidget);
-    expect(find.text('Daily burn rate'), findsOneWidget);
-    expect(find.text('3 active days'), findsOneWidget);
-    expect(find.text('Fair share'), findsOneWidget);
+    expect(find.text('Per active day'), findsOneWidget);
+    expect(find.text('Per person'), findsOneWidget);
+    expect(find.text('Expenses'), findsOneWidget);
+    expect(find.text('Highlights'), findsOneWidget);
     expect(find.text('Movies'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(ChoiceChip, 'Last 7 days'));
     await tester.pumpAndSettle();
     expect(headline('\$40.00'), findsOneWidget);
-    expect(find.text('1 active day'), findsOneWidget);
     // Movies was 30 days ago: out of the range, and out of the list.
     expect(find.text('Movies'), findsNothing);
     expect(find.text('Top category: Groceries'), findsNWidgets(2));
@@ -404,6 +411,68 @@ void main() {
     await tester.tap(find.widgetWithText(ChoiceChip, 'All time'));
     await tester.pumpAndSettle();
     expect(headline('\$110.00'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+  });
+
+  testWidgets('shows You section when activeUserId is set and compares against the previous period', (tester) async {
+    tallView(tester);
+    final now = DateTime.now();
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.replaceServerExpenses('g1', [
+      // Current 7 days: $60 on Groceries, paid by Alex.
+      dated('now1', 6000, DateTime(now.year, now.month, now.day)),
+      // Previous 7 days (10 days ago): $40 on Groceries, paid by Bea.
+      Expense(
+        id: 'prev1',
+        groupId: 'g1',
+        title: 'Previous groceries',
+        amountCents: 4000,
+        paidBy: 'bea',
+        category: 9,
+        paidFor: const [
+          ExpenseShare(participantId: 'alex', shares: 1),
+          ExpenseShare(participantId: 'bea', shares: 1),
+        ],
+        date: DateTime(now.year, now.month, now.day - 10),
+      ),
+    ]);
+    await pumpStats(tester, db, activeUserId: 'alex');
+
+    expect(find.text('You'), findsOneWidget);
+    expect(find.text('You paid'), findsOneWidget);
+    expect(find.text('Your share'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Last 7 days'));
+    await tester.pumpAndSettle();
+    // $60 vs $40 = +50% on the previous 7 days.
+    expect(find.text('▲ 50% vs the previous 7 days'), findsOneWidget);
+    expect(find.text('100% · ▲ 50%'), findsOneWidget);
+    expect(find.text("You've paid \$30.00 more than your share"), findsOneWidget);
+
+    // Tapping the over-share highlight opens what Alex paid in this range.
+    await tester.tap(find.text("You've paid \$30.00 more than your share"));
+    await tester.pumpAndSettle();
+    expect(find.byType(StatsExpensesScreen), findsOneWidget);
+    expect(find.text('Paid by Alex'), findsOneWidget);
+    expect(find.text('Expense now1'), findsOneWidget);
+    expect(find.text('Previous groceries'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+  });
+
+  testWidgets('tapping a participant row opens the expenses they paid in the range', (tester) async {
+    tallView(tester);
+    final db = await rangedDb();
+    addTearDown(db.close);
+    await pumpStats(tester, db);
+
+    await tester.tap(find.text('Alex'));
+    await tester.pumpAndSettle();
+    expect(find.byType(StatsExpensesScreen), findsOneWidget);
+    expect(find.text('Paid by Alex'), findsOneWidget);
+    expect(find.text('Expense today'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 1));
   });
@@ -455,7 +524,7 @@ void main() {
     await tester.tap(find.text('Groceries'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(CategoryExpensesScreen), findsOneWidget);
+    expect(find.byType(StatsExpensesScreen), findsOneWidget);
     expect(find.text('Expense today'), findsOneWidget);
     // Groceries too, but before the range.
     expect(find.text('Expense oldGroceries'), findsNothing);
@@ -487,9 +556,26 @@ void main() {
     final box = tester.getRect(donut);
     await tester.tapAt(Offset(box.center.dx - box.height * 0.39, box.center.dy));
     await tester.pumpAndSettle();
-    expect(find.byType(CategoryExpensesScreen), findsOneWidget);
+    expect(find.byType(StatsExpensesScreen), findsOneWidget);
     expect(find.text('Expense e1'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 1));
   });
+
+  for (final (label, locale) in [('English', const Locale('en')), ('French', const Locale('fr'))]) {
+    testWidgets('$label at double text size with You, highlights, and participant rows: no overflow', (tester) async {
+      tester.view.physicalSize = const Size(360, 2400);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final db = await dbWithExpenses();
+      addTearDown(db.close);
+      await pumpStats(tester, db, locale: locale, builder: spliit2goAppBuilder, activeUserId: 'alex');
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
+    });
+  }
 }

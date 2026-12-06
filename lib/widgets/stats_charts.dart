@@ -6,9 +6,7 @@ import 'package:intl/intl.dart' show NumberFormat;
 
 import '../l10n/context_l10n.dart';
 import '../services/group_analytics.dart';
-import '../theme.dart';
 import '../utils/date_format.dart';
-import 'group_monogram.dart';
 import 'text_scaled.dart';
 
 /// The Stats tab's charts (fl_chart), drawn from [GroupAnalytics]'s
@@ -21,17 +19,17 @@ import 'text_scaled.dart';
 /// The width a day's bar gets before the chart scrolls sideways.
 const double _minDaySlot = 14;
 
-/// The width a participant's pair of bars gets before the chart scrolls.
-const double _minParticipantSlot = 64;
-
 /// The group's spending each day, oldest on the left. Every day of
 /// [days] has a slot, so gaps read as quiet days; when they don't fit
 /// the card's width the chart scrolls, opening on the latest day.
 class DailySpendingChart extends StatelessWidget {
-  const DailySpendingChart({super.key, required this.days, required this.money});
+  const DailySpendingChart({super.key, required this.days, required this.money, this.height = 160});
 
   final List<DailySpending> days;
   final String Function(int cents) money;
+
+  /// The bars' height, without the date labels under them.
+  final double height;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +40,7 @@ class DailySpendingChart extends StatelessWidget {
     return Semantics(
       label: context.l10n.statsDailyChartLabel,
       child: SizedBox(
-        height: 160 + labelHeight,
+        height: height + labelHeight,
         child: LayoutBuilder(builder: (context, constraints) {
           final slot = math.max(_minDaySlot, constraints.maxWidth / math.max(days.length, 1));
           final width = slot * days.length;
@@ -185,117 +183,8 @@ class _CategoryDonutChartState extends State<CategoryDonutChart> {
 String formatPercent(double fraction, {required Locale locale}) =>
     NumberFormat.percentPattern(locale.toString()).format(fraction);
 
-/// Each participant's two bars side by side: what they paid, then what
-/// they consumed, under their monogram. [colors] are the people's colors
-/// elsewhere in the app, for the monograms; [paidColor] and
-/// [consumedColor] tell the two bars apart, as the legend says.
-class FairShareChart extends StatelessWidget {
-  const FairShareChart({
-    super.key,
-    required this.shares,
-    required this.colors,
-    required this.money,
-    required this.paidColor,
-    required this.consumedColor,
-  });
-
-  final List<ParticipantFairShare> shares;
-  final Map<String, Color> colors;
-  final String Function(int cents) money;
-  final Color paidColor;
-  final Color consumedColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final labelHeight = context.textScaled(32);
-    final values = [
-      for (final s in shares) ...[s.paidCents, s.consumedCents]
-    ];
-    return SizedBox(
-      height: 180 + labelHeight,
-      child: LayoutBuilder(builder: (context, constraints) {
-        final slot = math.max(_minParticipantSlot, constraints.maxWidth / math.max(shares.length, 1));
-        final width = slot * shares.length;
-        final rodWidth = math.min(slot * 0.3, 22.0);
-        final chart = SizedBox(
-          width: math.max(width, constraints.maxWidth),
-          child: BarChart(BarChartData(
-            alignment: BarChartAlignment.spaceAround,
-            maxY: _maxY(values),
-            minY: _minY(values),
-            barGroups: [
-              for (final (i, s) in shares.indexed)
-                BarChartGroupData(x: i, barsSpace: 4, barRods: [
-                  _rod(s.paidCents, paidColor, rodWidth),
-                  _rod(s.consumedCents, consumedColor, rodWidth),
-                ]),
-            ],
-            gridData: _grid(context),
-            borderData: FlBorderData(show: false),
-            titlesData: FlTitlesData(
-              leftTitles: const AxisTitles(),
-              rightTitles: const AxisTitles(),
-              topTitles: const AxisTitles(),
-              bottomTitles: AxisTitles(
-                sideTitles: SideTitles(
-                  showTitles: true,
-                  reservedSize: labelHeight,
-                  getTitlesWidget: (value, meta) {
-                    final i = value.toInt();
-                    if (i < 0 || i >= shares.length) return const SizedBox.shrink();
-                    final s = shares[i];
-                    return SideTitleWidget(
-                      meta: meta,
-                      space: 6,
-                      child:
-                          Monogram(name: s.name, color: colors[s.participantId] ?? monogramPalette.first, radius: 12),
-                    );
-                  },
-                ),
-              ),
-            ),
-            barTouchData: BarTouchData(
-              touchTooltipData: _tooltip(context, (groupIndex, rodIndex) {
-                final s = shares[groupIndex];
-                return rodIndex == 0
-                    ? '${s.name}\n${l10n.statsChartValue(l10n.statsFairSharePaid, money(s.paidCents))}'
-                    : '${s.name}\n${l10n.statsChartValue(l10n.statsFairShareConsumed, money(s.consumedCents))}';
-              }),
-            ),
-          )),
-        );
-        if (width <= constraints.maxWidth) return chart;
-        return SingleChildScrollView(scrollDirection: Axis.horizontal, child: chart);
-      }),
-    );
-  }
-
-  static BarChartRodData _rod(int cents, Color color, double width) => BarChartRodData(
-        toY: cents.toDouble(),
-        width: width,
-        color: color,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
-      );
-}
-
-/// A dot of [color] before [label]: a chart's legend entry.
-class ChartLegendEntry extends StatelessWidget {
-  const ChartLegendEntry({super.key, required this.color, required this.label});
-
-  final Color color;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final dot = context.textScaled(10);
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Container(width: dot, height: dot, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-      const SizedBox(width: 6),
-      Flexible(child: Text(label, style: Theme.of(context).textTheme.bodySmall)),
-    ]);
-  }
-}
+/// [count] with [locale]'s digit grouping: `1,234`, `1 234`.
+String formatCount(int count, {required Locale locale}) => NumberFormat.decimalPattern(locale.toString()).format(count);
 
 // Headroom over the tallest bar, and a floor of 1 so an all-zero range
 // still draws an axis.

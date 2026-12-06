@@ -9,10 +9,12 @@ import '../db/app_database.dart';
 import '../l10n/category_names.dart';
 import '../l10n/context_l10n.dart';
 import '../models/category.dart';
+import '../models/expense.dart';
 import '../models/group.dart';
 import '../services/category_store.dart';
 import '../services/group_analytics.dart';
 import '../services/stats_calculator.dart';
+import '../services/stats_insights.dart';
 import '../sync/outbox.dart';
 import '../theme.dart';
 import '../utils/date_format.dart';
@@ -27,7 +29,8 @@ import '../widgets/money.dart';
 import '../widgets/participant_colors.dart';
 import '../widgets/stats_charts.dart';
 import '../widgets/text_scaled.dart';
-import 'category_expenses_screen.dart';
+import 'expense_details_sheet.dart';
+import 'stats_expenses_screen.dart';
 
 /// The web app's Stats tab and more (issue #27, split from #6 alongside
 /// Activity -- see issue #26), computed entirely from a live
@@ -38,22 +41,25 @@ import 'category_expenses_screen.dart';
 /// without needing its own reload wiring.
 ///
 /// A date range (all time, today, the last 7 days, or a custom range
-/// from Material's date range picker) drives every section under it:
-/// - "The group" (issue #103): the group's total spending.
-/// - Daily burn rate: the average spending per active day, and the
-///   group's spending each day as bars.
-/// - By category: a donut of the categories' parts, and their totals;
-///   tapping a slice or a row lists that category's expenses in the
-///   range ([CategoryExpensesScreen]).
-/// - Fair share: what each participant paid next to what they actually
-///   consumed, as bars side by side.
-/// - By participant: those two figures as amounts, and the category
-///   most of each person's share went to.
+/// from Material's date range picker) drives every section under it, and
+/// each figure answers a question a group asks about its spending
+/// (docs/decisions/stats-insights.md):
+/// - "The group" (issue #103): the total, how it compares with the period
+///   before, per active day, per person, and the days' spending as bars.
+/// - Highlights: the few things worth bringing up -- who's carrying the
+///   group, what changed, what dominates or stands out, what's unfiled
+///   ([computeHighlights]) -- each opening the expenses behind it.
+/// - You (with an active user): what you paid and your share of the
+///   group's spending, and how far apart they are.
+/// - By category: a donut and totals, each with its change on the period
+///   before; a slice or row lists that category's expenses
+///   ([StatsExpensesScreen]).
+/// - By participant: paid, share, how far over or under it, and the
+///   category most of each person's share went to.
 ///
 /// Every figure comes from [GroupAnalytics], plain Dart with no widgets:
 /// reimbursements left out, each share by its split mode. Not ported from
-/// the web app: month-by-month trends and recurring-spending projections
-/// (decisions/feature-backlog.md item 10).
+/// the web app: month-by-month trends and recurring-spending projections.
 ///
 /// Category *names* are best-effort: a live fetch on open, the last list
 /// read, or Spliit's seeded list offline (#132), falling back to
@@ -176,9 +182,10 @@ class _StatsScreenState extends State<StatsScreen> {
             )
           else ...[
             _groupSection(context, analytics),
-            _burnRateSection(context, analytics),
+            if (computeHighlights(analytics) case final highlights when highlights.isNotEmpty)
+              _highlightsSection(context, analytics, highlights),
+            if (_youSection(context, analytics) case final you?) you,
             _categorySection(context, analytics),
-            _fairShareSection(context, analytics),
             _participantSection(context, analytics),
           ],
         ],
@@ -199,11 +206,13 @@ class _StatsScreenState extends State<StatsScreen> {
       if (range != _range) setState(() => _range = range);
     }
 
-    return Padding(
+    // One row that scrolls sideways rather than wraps, so the range takes
+    // one line however long its labels are.
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.fromLTRB(GroupedSection.inset, 0, GroupedSection.inset, GroupedSection.spacing),
-      child: Wrap(
+      child: Row(
         spacing: 8,
-        runSpacing: 8,
         children: [
           chip(StatsRangePreset.allTime, l10n.statsRangeAllTime, () => select(const StatsDateRange.allTime())),
           chip(StatsRangePreset.today, l10n.statsRangeToday, () => select(const StatsDateRange.today())),
@@ -252,54 +261,47 @@ class _StatsScreenState extends State<StatsScreen> {
   // One figure, like spliit-ios's StatsView "The group" section (issue
   // #103): the group's total, unsigned, under a label that says which way
   // it goes. Negative only if refunds outweigh spending, which spliit-ios
-  // calls earnings.
+  // calls earnings. Under it, how that compares with the period before,
+  // three figures that put it in proportion, and the days' spending.
   Widget _groupSection(BuildContext context, GroupAnalytics analytics) {
     final theme = Theme.of(context);
-    final total = analytics.totalCents;
-    return GroupedSection(
-      caption: context.l10n.statsSectionGroup,
-      footer: context.l10n.statsGroupFooter,
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                total < 0 ? context.l10n.statsGroupTotalEarnings : context.l10n.statsGroupTotalSpending,
-                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 4),
-              Money(_money(total.abs()), size: MoneySize.hero),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _burnRateSection(BuildContext context, GroupAnalytics analytics) {
-    final theme = Theme.of(context);
     final l10n = context.l10n;
+    final total = analytics.totalCents;
+    final muted = theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final change = _totalChangeLabel(context, analytics);
     return GroupedSection(
-      caption: l10n.statsSectionBurnRate,
-      footer: l10n.statsBurnRateFooter,
+      caption: l10n.statsSectionGroup,
+      footer: l10n.statsGroupFooter,
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                l10n.statsBurnRateLabel,
-                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              ),
+              Text(total < 0 ? l10n.statsGroupTotalEarnings : l10n.statsGroupTotalSpending, style: muted),
               const SizedBox(height: 4),
-              Money(_money(analytics.burnRateCents), size: MoneySize.lead),
-              const SizedBox(height: 2),
-              Text(l10n.statsBurnRateActiveDays(analytics.activeDayCount), style: theme.textTheme.bodySmall),
+              Money(_money(total.abs()), size: MoneySize.hero),
+              if (change != null) ...[
+                const SizedBox(height: 2),
+                Text(change, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              ],
               const SizedBox(height: 16),
-              DailySpendingChart(days: analytics.dailySpending, money: _money),
+              Wrap(
+                spacing: 24,
+                runSpacing: 12,
+                children: [
+                  _figure(context, l10n.statsPerActiveDay, Money(_money(analytics.burnRateCents))),
+                  _figure(context, l10n.statsPerPerson, Money(_money(analytics.perPersonCents))),
+                  _figure(
+                    context,
+                    l10n.statsExpenseCount,
+                    Text(formatCount(analytics.expenses.length, locale: context.appLocale),
+                        style: Money.styleOf(context)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              DailySpendingChart(days: analytics.dailySpending, money: _money, height: 64),
             ],
           ),
         ),
@@ -307,18 +309,178 @@ class _StatsScreenState extends State<StatsScreen> {
     );
   }
 
+  Widget _figure(BuildContext context, String label, Widget value) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        value,
+      ],
+    );
+  }
+
+  /// "▲ 32% vs the previous 7 days", or null with nothing to compare with
+  /// or when the change rounds to 0%.
+  String? _totalChangeLabel(BuildContext context, GroupAnalytics analytics) {
+    final fraction = analytics.totalChangeFraction;
+    final bounds = analytics.range.boundsOn(analytics.today);
+    if (fraction == null || bounds == null) return null;
+    final change = _change(context, fraction);
+    if (change == null) return null;
+    final days = daysBetween(bounds.first, bounds.last) + 1;
+    return days == 1 ? context.l10n.statsComparedYesterday(change) : context.l10n.statsComparedPrevious(days, change);
+  }
+
+  String? _change(BuildContext context, double fraction) {
+    if ((fraction * 100).round() == 0) return null;
+    final percent = formatPercent(fraction.abs(), locale: context.appLocale);
+    return fraction < 0 ? context.l10n.statsChangeDown(percent) : context.l10n.statsChangeUp(percent);
+  }
+
+  String _percent(double fraction) => formatPercent(fraction, locale: context.appLocale);
+
+  // --- Highlights ---
+
+  Widget _highlightsSection(BuildContext context, GroupAnalytics analytics, List<StatsHighlight> highlights) {
+    return GroupedSection(
+      caption: context.l10n.statsSectionHighlights,
+      footer: context.l10n.statsHighlightsFooter,
+      dividerIndent: 56,
+      children: [for (final h in highlights) _highlightRow(context, analytics, h)],
+    );
+  }
+
+  Widget _highlightRow(BuildContext context, GroupAnalytics analytics, StatsHighlight h) {
+    final l10n = context.l10n;
+    final (IconData icon, String text, VoidCallback onTap, bool opensScreen) = switch (h) {
+      OverShareHighlight(:final participantId, :final cents) => (
+          LucideIcons.handCoins,
+          participantId == widget.activeUserId
+              ? l10n.statsHighlightOverShareYou(_money(cents))
+              : l10n.statsHighlightOverShare(_name(participantId), _money(cents)),
+          () => _openExpenses(l10n.statsPaidByTitle(_name(participantId)), (a) => a.expensesPaidBy(participantId)),
+          true,
+        ),
+      CategoryChangeHighlight(:final categoryId, :final deltaCents, :final fraction) => (
+          deltaCents < 0 ? LucideIcons.trendingDown : LucideIcons.trendingUp,
+          switch (fraction) {
+            null => l10n.statsHighlightCategoryNew(_categoryLabel(categoryId), _money(deltaCents)),
+            final double f when f < 0 =>
+              l10n.statsHighlightCategoryDown(_categoryLabel(categoryId), _money(-deltaCents), _percent(-f)),
+            final double f =>
+              l10n.statsHighlightCategoryUp(_categoryLabel(categoryId), _money(deltaCents), _percent(f)),
+          },
+          () => _openCategory(categoryId),
+          true,
+        ),
+      BigExpenseHighlight(:final expense, :final fraction) => (
+          LucideIcons.receipt,
+          l10n.statsHighlightBigExpense(expense.title, _percent(fraction)),
+          () => _openExpense(expense),
+          false,
+        ),
+      OutlierHighlight(:final expense, :final times) => (
+          LucideIcons.triangleAlert,
+          l10n.statsHighlightOutlier(
+              expense.title, _money(expense.amountCents), times, _categoryLabel(expense.category)),
+          () => _openExpense(expense),
+          false,
+        ),
+      UncategorizedHighlight(:final cents, :final fraction) => (
+          LucideIcons.tag,
+          l10n.statsHighlightUncategorized(_money(cents), _percent(fraction)),
+          () => _openCategory(generalCategoryId),
+          true,
+        ),
+    };
+    return GroupedRow(
+      leading: Icon(icon, size: context.textScaled(24), color: Theme.of(context).colorScheme.primary),
+      title: Text(text),
+      navigates: opensScreen,
+      onTap: onTap,
+    );
+  }
+
+  String _name(String participantId) {
+    for (final p in widget.group.participants) {
+      if (p.id == participantId) return p.name;
+    }
+    return participantId;
+  }
+
+  // --- You ---
+
+  // spliit-ios's "You" section (stats-screen.md left it for a follow-up):
+  // what you paid and your share, each as a part of the group's, and how
+  // far apart they are.
+  Widget? _youSection(BuildContext context, GroupAnalytics analytics) {
+    final you = analytics.fairShares.where((p) => p.participantId == widget.activeUserId).firstOrNull;
+    if (you == null) return null;
+    final l10n = context.l10n;
+    final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: SpliitColors.of(context).secondaryContent);
+    final total = analytics.totalCents;
+    String ofGroup(int cents) => l10n.statsYouOfGroup(_percent(total > 0 ? cents / total : 0));
+    final difference = you.differenceCents;
+    final top = you.topCategoryId;
+    return GroupedSection(
+      caption: l10n.statsSectionYou,
+      footer: l10n.statsYouAverage(_money(analytics.perPersonCents)),
+      children: [
+        GroupedRow(
+          title: Text(l10n.statsYouPaid),
+          value: Money(_money(you.paidCents)),
+          subtitle: Text(ofGroup(you.paidCents), style: small),
+        ),
+        GroupedRow(
+          title: Text(l10n.statsYouShare),
+          value: Money(_money(you.consumedCents)),
+          subtitle: Text(
+            [ofGroup(you.consumedCents), if (top != null) l10n.statsTopCategory(_categoryLabel(top))].join('\n'),
+            style: small,
+          ),
+        ),
+        GroupedRow(
+          title: Text(difference > 0
+              ? l10n.statsYouOverShare
+              : difference < 0
+                  ? l10n.statsYouUnderShare
+                  : l10n.statsYouEven),
+          value: Money(_money(difference.abs()), sign: MoneySign.ofBalance(difference)),
+        ),
+      ],
+    );
+  }
+
+  // --- By category ---
+
   Widget _categorySection(BuildContext context, GroupAnalytics analytics) {
     final categories = analytics.categoryTotals;
-    // Each slice's color by its place, so neighbours differ; the category
-    // icons' colors are by grouping, which several slices can share.
-    final colors = <int, Color>{
-      for (final (i, c) in categories.where((c) => c.totalCents > 0).indexed)
-        c.categoryId: monogramPalette[i % monogramPalette.length],
-    };
+    final colors = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Each slice in its category icon's color, by grouping (#205), so the
+    // donut and the rows under it read as one. When two categories share a
+    // grouping (e.g. Dining Out and Groceries), shift later slices in that
+    // grouping slightly in lightness so adjacent slices stay distinct while
+    // keeping the same hue family.
+    final groupingSeen = <String, int>{};
+    Color colorOf(int id) {
+      final grouping = _categoryNames[id]?.grouping;
+      if (grouping == null) return colors.outline;
+      final base = monogramPalette[groupingColorIndex(grouping)];
+      final rank = groupingSeen[grouping] ?? 0;
+      groupingSeen[grouping] = rank + 1;
+      if (rank == 0) return base;
+      final hsl = HSLColor.fromColor(base);
+      final delta = (dark ? -0.10 : 0.14) * ((rank % 3) == 1 ? 1 : -0.7);
+      return hsl.withLightness((hsl.lightness + delta).clamp(0.25, 0.78)).toColor();
+    }
+
     final slices = [
       for (final c in categories)
-        if (colors[c.categoryId] case final color?)
-          DonutSlice(categoryId: c.categoryId, fraction: analytics.categoryFraction(c), color: color),
+        if (c.totalCents > 0)
+          DonutSlice(categoryId: c.categoryId, fraction: analytics.categoryFraction(c), color: colorOf(c.categoryId)),
     ];
     return LayoutBuilder(builder: (context, constraints) {
       // Category names are short and known, so the amounts go under
@@ -340,97 +502,91 @@ class _StatsScreenState extends State<StatsScreen> {
           if (slices.isNotEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 16),
-              child: CategoryDonutChart(
-                slices: slices,
-                onTap: (id) => _openCategory(context, id),
-              ),
+              child: CategoryDonutChart(slices: slices, onTap: _openCategory),
             ),
-          for (final c in categories)
-            _categoryTile(context, c, analytics.categoryFraction(c), colors[c.categoryId], under),
+          for (final c in categories) _categoryTile(context, analytics, c, under),
         ],
       );
     });
   }
 
-  Widget _fairShareSection(BuildContext context, GroupAnalytics analytics) {
-    final l10n = context.l10n;
-    final paidColor = Theme.of(context).colorScheme.primary;
-    final consumedColor = SpliitColors.of(context).brandSecondary;
-    return GroupedSection(
-      caption: l10n.statsSectionFairShare,
-      footer: l10n.statsFairShareFooter,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 16,
-                runSpacing: 4,
-                children: [
-                  ChartLegendEntry(color: paidColor, label: l10n.statsFairSharePaid),
-                  ChartLegendEntry(color: consumedColor, label: l10n.statsFairShareConsumed),
-                ],
-              ),
-              const SizedBox(height: 16),
-              FairShareChart(
-                shares: analytics.fairShares,
-                colors: participantColors(widget.group.participants, widget.activeUserId),
-                money: _money,
-                paidColor: paidColor,
-                consumedColor: consumedColor,
-              ),
-            ],
-          ),
-        ),
-      ],
+  Widget _categoryTile(BuildContext context, GroupAnalytics analytics, CategorySpending c, bool under) {
+    final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: SpliitColors.of(context).secondaryContent);
+    final fraction = analytics.categoryFraction(c);
+    final before = analytics.previousCategoryCents(c.categoryId);
+    final changeFraction = analytics.categoryChangeFraction(c);
+    final change = before == null
+        ? null
+        : changeFraction != null
+            ? _change(context, changeFraction)
+            : before == 0
+                ? context.l10n.statsChangeNew
+                : null;
+    final details = [if (fraction > 0) _percent(fraction), if (change != null) change];
+    return GroupedRow(
+      // The expense rows' icon, at a monogram's size.
+      title: MonogramLabel(
+        monogram: CategoryIconGlyph(category: _categoryNames[c.categoryId], size: 24),
+        name: Text(_categoryLabel(c.categoryId)),
+      ),
+      value: Money(_money(c.totalCents)),
+      valueUnder: under,
+      // Its part of the donut, and how it moved on the period before.
+      subtitle: details.isEmpty
+          ? null
+          : Padding(
+              padding: EdgeInsetsDirectional.only(start: context.textScaled(24) + 16),
+              child: Text(details.join(' · '), style: small),
+            ),
+      navigates: true,
+      onTap: () => _openCategory(c.categoryId),
     );
   }
 
+  // --- By participant ---
+
   // A monogram before each name, as Paid for's (#306); every amount
-  // under its name or none, as there.
+  // under its name or none, as there. Under each name: what they paid
+  // against their share (with a compact proportional bar and the net),
+  // and the category most of it went to. Tapping opens what they paid.
   Widget _participantSection(BuildContext context, GroupAnalytics analytics) {
     final shares = analytics.fairShares;
+    final maxCents = shares.fold<int>(0, (m, p) => math.max(m, math.max(p.paidCents, p.consumedCents)));
     return LayoutBuilder(builder: (context, constraints) {
       final colors = participantColors(widget.group.participants, widget.activeUserId);
-      final under = _valuesGoUnder(context, constraints, [for (final p in shares) p.paidCents]);
+      final under = _valuesGoUnder(context, constraints, [for (final p in shares) p.paidCents], hasChevron: true);
       return GroupedSection(
         caption: context.l10n.statsSectionByParticipant,
         dividerIndent: 56,
-        children: [for (final p in shares) _participantTile(context, p, colors, under)],
+        children: [for (final p in shares) _participantTile(context, p, colors, maxCents, under)],
       );
     });
-  }
-
-  void _openCategory(BuildContext context, int categoryId) {
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => CategoryExpensesScreen(
-        client: widget.client,
-        db: widget.db,
-        outbox: widget.outbox,
-        group: widget.group,
-        categoryId: categoryId,
-        range: _range,
-        categories: _categoryNames,
-        activeUserId: widget.activeUserId,
-      ),
-    ));
   }
 
   // Rows are a label and an amount that share a line when they fit and
   // stack when they don't, not ListTile.trailing: a trailing amount has
   // no width limit, and in French at large text it took the whole tile
   // (#103).
-  bool _valuesGoUnder(BuildContext context, BoxConstraints constraints, List<int> cents) => valuesGoUnder(
-      row: constraints.maxWidth - 4 * GroupedSection.inset,
-      label: context.textScaled(24) + 16,
-      widest: 16 +
-          [for (final c in cents) measuredTextWidth(context, _money(c), Money.styleOf(context))].fold(0.0, math.max));
+  bool _valuesGoUnder(BuildContext context, BoxConstraints constraints, List<int> cents, {bool hasChevron = false}) =>
+      valuesGoUnder(
+          row: constraints.maxWidth - 4 * GroupedSection.inset - (hasChevron ? 24 + 16 : 0),
+          label: context.textScaled(24) + 16,
+          widest: 16 +
+              [for (final c in cents) measuredTextWidth(context, _money(c), Money.styleOf(context))]
+                  .fold(0.0, math.max));
 
-  Widget _participantTile(BuildContext context, ParticipantFairShare p, Map<String, Color> colors, bool under) {
-    final small = Theme.of(context).textTheme.bodySmall;
+  Widget _participantTile(
+      BuildContext context, ParticipantFairShare p, Map<String, Color> colors, int maxCents, bool under) {
+    final theme = Theme.of(context);
+    final money = SpliitColors.of(context);
+    final small = theme.textTheme.bodySmall?.copyWith(color: money.secondaryContent);
     final top = p.topCategoryId;
+    final difference = p.differenceCents;
+    final (net, netColor) = difference > 0
+        ? (context.l10n.statsNetOver(_money(difference)), money.moneyPositive)
+        : difference < 0
+            ? (context.l10n.statsNetUnder(_money(-difference)), money.moneyNegative)
+            : (context.l10n.statsNetEven, money.secondaryContent);
     return GroupedRow(
       title: MonogramLabel(
         monogram: Monogram(name: p.name, color: colors[p.participantId] ?? monogramPalette.first, radius: 12),
@@ -445,37 +601,60 @@ class _StatsScreenState extends State<StatsScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _pair(
-              Text(context.l10n.statsParticipantPaidCount(p.paidCount)),
+              Text(context.l10n.statsParticipantPaidCount(p.paidCount), style: small),
               Text(context.l10n.statsParticipantShare(_money(p.consumedCents)), style: small),
             ),
+            if (maxCents > 0) ...[
+              const SizedBox(height: 6),
+              _fairShareBars(context, p.paidCents, p.consumedCents, maxCents),
+              const SizedBox(height: 4),
+            ],
+            Text(net, style: small?.copyWith(color: netColor, fontWeight: FontWeight.w600)),
             if (top != null) Text(context.l10n.statsTopCategory(_categoryLabel(top)), style: small),
           ],
         ),
       ),
+      navigates: true,
+      onTap: () => _openExpenses(context.l10n.statsPaidByTitle(p.name), (a) => a.expensesPaidBy(p.participantId)),
     );
   }
 
-  Widget _categoryTile(BuildContext context, CategorySpending c, double fraction, Color? color, bool under) {
-    return GroupedRow(
-      // The expense rows' icon, at a monogram's size.
-      title: MonogramLabel(
-        monogram: CategoryIconGlyph(category: _categoryNames[c.categoryId], size: 24),
-        name: Text(_categoryLabel(c.categoryId)),
-      ),
-      value: Money(_money(c.totalCents)),
-      valueUnder: under,
-      // Its part of the donut, in the slice's color: the chart's legend.
-      subtitle: color == null
-          ? null
-          : Padding(
-              padding: EdgeInsetsDirectional.only(start: context.textScaled(24) + 16),
-              child: ChartLegendEntry(
-                color: color,
-                label: formatPercent(fraction, locale: context.appLocale),
+  /// Two thin proportional bars: paid (top, accent) against share consumed
+  /// (bottom, muted), scaled to the group's largest figure so every person's
+  /// row reads on the same scale. Excluded from semantics because the exact
+  /// numbers sit right above and below it.
+  Widget _fairShareBars(BuildContext context, int paidCents, int consumedCents, int maxCents) {
+    final scheme = Theme.of(context).colorScheme;
+    final track = scheme.surfaceContainerHighest;
+    Widget bar(int cents, Color color) {
+      final fraction = (cents / maxCents).clamp(0.0, 1.0);
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(2),
+        child: SizedBox(
+          height: 4,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(color: track),
+              FractionallySizedBox(
+                alignment: AlignmentDirectional.centerStart,
+                widthFactor: fraction,
+                child: ColoredBox(color: color),
               ),
-            ),
-      navigates: true,
-      onTap: () => _openCategory(context, c.categoryId),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ExcludeSemantics(
+      child: Column(
+        children: [
+          bar(paidCents, scheme.primary),
+          const SizedBox(height: 3),
+          bar(consumedCents, scheme.onSurfaceVariant.withValues(alpha: 0.45)),
+        ],
+      ),
     );
   }
 
@@ -485,4 +664,39 @@ class _StatsScreenState extends State<StatsScreen> {
         spacing: 16,
         children: [label, amount],
       );
+
+  // --- Opening the expenses behind a figure ---
+
+  void _openCategory(int categoryId) =>
+      _openExpenses(_categoryLabel(categoryId), (a) => a.expensesInCategory(categoryId));
+
+  void _openExpenses(String title, List<Expense> Function(GroupAnalytics analytics) select) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => StatsExpensesScreen(
+        client: widget.client,
+        db: widget.db,
+        outbox: widget.outbox,
+        group: widget.group,
+        title: title,
+        select: select,
+        range: _range,
+        categories: _categoryNames,
+        activeUserId: widget.activeUserId,
+      ),
+    ));
+  }
+
+  Future<void> _openExpense(Expense e) async {
+    final changed = await showExpenseDetails(
+      context,
+      expenseId: e.id,
+      group: widget.group,
+      db: widget.db,
+      client: widget.client,
+      outbox: widget.outbox,
+      categories: _categoryNames.values.toList(),
+      activeUserId: widget.activeUserId,
+    );
+    if (changed) unawaited(widget.outbox.flush().then<void>((_) {}, onError: (Object _) {}));
+  }
 }

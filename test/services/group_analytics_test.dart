@@ -333,4 +333,81 @@ void main() {
       expect(a.burnRateCents, 0);
     });
   });
+
+  group('previous period', () {
+    // today is 2026-09-20.
+    test('today compares with yesterday, the last 7 days with the 7 before', () {
+      expect(const StatsDateRange.today().previousBoundsOn(today),
+          (first: DateTime(2026, 9, 19), last: DateTime(2026, 9, 19)));
+      expect(const StatsDateRange.last7Days().previousBoundsOn(today),
+          (first: DateTime(2026, 9, 7), last: DateTime(2026, 9, 13)));
+    });
+
+    test('a custom range compares with as many days just before it', () {
+      final range = StatsDateRange.custom(DateTime(2026, 3, 1), DateTime(2026, 3, 10));
+      expect(range.previousBoundsOn(today), (first: DateTime(2026, 2, 19), last: DateTime(2026, 2, 28)));
+    });
+
+    test('all time has nothing to compare with', () {
+      final a = analytics([expense('e1', 100)]);
+      expect(const StatsDateRange.allTime().previousBoundsOn(today), isNull);
+      expect(a.previous, isNull);
+      expect(a.comparable, isFalse);
+      expect(a.totalChangeFraction, isNull);
+    });
+
+    final expenses = [
+      expense('now1', 6000, category: 8, date: DateTime(2026, 9, 18)),
+      expense('now2', 3000, category: 32, date: DateTime(2026, 9, 15)),
+      expense('nowNew', 1000, category: 2, date: DateTime(2026, 9, 14)),
+      expense('was1', 4000, category: 8, date: DateTime(2026, 9, 10)),
+      expense('was2', 4000, category: 32, date: DateTime(2026, 9, 7)),
+      expense('tooOld', 99999, category: 8, date: DateTime(2026, 9, 6)),
+      expense('wasRefund', 500, category: 2, date: DateTime(2026, 9, 8), reimbursement: true),
+    ];
+
+    test('the total changes against the previous period', () {
+      final a = analytics(expenses, range: const StatsDateRange.last7Days());
+      expect(a.totalCents, 10000);
+      expect(a.previous!.totalCents, 8000);
+      expect(a.comparable, isTrue);
+      expect(a.totalChangeFraction, closeTo(0.25, 1e-9));
+    });
+
+    test('each category changes against its own previous total', () {
+      final a = analytics(expenses, range: const StatsDateRange.last7Days());
+      final byId = {for (final c in a.categoryTotals) c.categoryId: c};
+      expect(a.previousCategoryCents(8), 4000);
+      expect(a.categoryChangeFraction(byId[8]!), closeTo(0.5, 1e-9));
+      expect(a.categoryChangeFraction(byId[32]!), closeTo(-0.25, 1e-9));
+      // New this period: no percentage describes it.
+      expect(a.previousCategoryCents(2), 0);
+      expect(a.categoryChangeFraction(byId[2]!), isNull);
+    });
+
+    test('a previous period with no spending is not comparable', () {
+      final a = analytics([expense('e1', 500)], range: const StatsDateRange.today());
+      expect(a.previous!.totalCents, 0);
+      expect(a.comparable, isFalse);
+      expect(a.totalChangeFraction, isNull);
+      expect(a.previousCategoryCents(0), isNull);
+    });
+  });
+
+  group('per person and by payer', () {
+    test('per person divides the total among every participant, rounded', () {
+      expect(analytics([expense('e1', 1000)]).perPersonCents, 333);
+      expect(GroupAnalytics(participants: const [], expenses: [expense('e1', 1000)], today: today).perPersonCents, 0);
+    });
+
+    test('expensesPaidBy lists what one person paid in the range', () {
+      final a = analytics([
+        expense('e1', 100, paidBy: 'bea'),
+        expense('e2', 100),
+        expense('e3', 100, paidBy: 'bea', date: DateTime(2026, 1, 1)),
+        expense('r1', 100, paidBy: 'bea', reimbursement: true),
+      ], range: const StatsDateRange.last7Days());
+      expect([for (final e in a.expensesPaidBy('bea')) e.id], ['e1']);
+    });
+  });
 }

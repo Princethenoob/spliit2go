@@ -56,6 +56,17 @@ class StatsDateRange {
     };
   }
 
+  /// The period just before this one, as long as it, that its figures are
+  /// compared with: yesterday for today, the 7 days before for the last 7,
+  /// and as many days before a custom range as it has. Null for all time,
+  /// which has nothing before it.
+  ({DateTime first, DateTime last})? previousBoundsOn(DateTime today) {
+    final bounds = boundsOn(today);
+    if (bounds == null) return null;
+    final days = daysBetween(bounds.first, bounds.last) + 1;
+    return (first: _addDays(bounds.first, -days), last: _addDays(bounds.first, -1));
+  }
+
   /// Whether the calendar day [day] is in this range, against [today].
   bool contains(DateTime day, {required DateTime today}) {
     final bounds = boundsOn(today);
@@ -138,16 +149,28 @@ class GroupAnalytics {
   GroupAnalytics({
     required List<Participant> participants,
     required List<Expense> expenses,
-    this.range = const StatsDateRange.allTime(),
+    StatsDateRange range = const StatsDateRange.allTime(),
     required DateTime today,
-  })  : _participants = participants,
-        today = _day(today),
-        expenses = [
-          for (final e in expenses)
-            if (!e.isSettlement && range.contains(dayOf(e), today: today)) e,
+  }) : this._(
+            participants,
+            [
+              for (final e in expenses)
+                if (!e.isSettlement) e
+            ],
+            range,
+            _day(today));
+
+  GroupAnalytics._(this._participants, this.history, this.range, this.today)
+      : expenses = [
+          for (final e in history)
+            if (range.contains(dayOf(e), today: today)) e
         ];
 
   final List<Participant> _participants;
+
+  /// Every expense of the group, whatever its date, reimbursements left
+  /// out: what "typical" is measured against (stats_insights.dart).
+  final List<Expense> history;
 
   /// The range every figure counts.
   final StatsDateRange range;
@@ -171,6 +194,50 @@ class GroupAnalytics {
 
   /// The group's spending in [range].
   late final int totalCents = totalGroupSpendingCents(expenses);
+
+  /// The same figures for the period before [range]
+  /// ([StatsDateRange.previousBoundsOn]); null for all time.
+  late final GroupAnalytics? previous = switch (range.previousBoundsOn(today)) {
+    final bounds? => GroupAnalytics._(_participants, history, StatsDateRange.custom(bounds.first, bounds.last), today),
+    null => null,
+  };
+
+  /// Whether there's a previous period with spending to compare with: the
+  /// deltas below are null without one.
+  bool get comparable => (previous?.totalCents ?? 0) > 0;
+
+  /// The change in [totalCents] from the previous period, as a fraction of
+  /// it (0.32 is 32% more); null when not [comparable].
+  double? get totalChangeFraction => comparable ? (totalCents - previous!.totalCents) / previous!.totalCents : null;
+
+  /// The previous period's total for [categoryId]; null when not
+  /// [comparable].
+  int? previousCategoryCents(int categoryId) {
+    if (!comparable) return null;
+    for (final c in previous!.categoryTotals) {
+      if (c.categoryId == categoryId) return c.totalCents;
+    }
+    return 0;
+  }
+
+  /// The change in [category]'s total from the previous period, as a
+  /// fraction of it; null when not [comparable], or when the category had
+  /// nothing (or a refund) before, which no percentage describes.
+  double? categoryChangeFraction(CategorySpending category) {
+    final before = previousCategoryCents(category.categoryId);
+    if (before == null || before <= 0) return null;
+    return (category.totalCents - before) / before;
+  }
+
+  /// The group's spending in [range] divided evenly among its
+  /// participants, rounded; 0 with none.
+  int get perPersonCents => _participants.isEmpty ? 0 : (totalCents / _participants.length).round();
+
+  /// Every expense [participantId] paid for in [range].
+  List<Expense> expensesPaidBy(String participantId) => [
+        for (final e in expenses)
+          if (e.paidBy == participantId) e
+      ];
 
   /// Each calendar day with at least one expense in [range], oldest
   /// first.
@@ -273,6 +340,11 @@ class GroupAnalytics {
 }
 
 DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
+
+/// Whole calendar days from [from] to [to]; by UTC dates so a daylight
+/// saving change between them can't make a day 23 or 25 hours long.
+int daysBetween(DateTime from, DateTime to) =>
+    DateTime.utc(to.year, to.month, to.day).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
 
 // By calendar fields, not a Duration, so a daylight saving change can't
 // land on the wrong day.
