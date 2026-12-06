@@ -15,7 +15,9 @@ import 'package:spliit2go/main.dart' show spliit2goAppBuilder;
 import 'package:spliit2go/models/category.dart';
 import 'package:spliit2go/models/expense.dart';
 import 'package:spliit2go/models/group.dart';
+import 'package:spliit2go/screens/category_expenses_screen.dart';
 import 'package:spliit2go/screens/stats_screen.dart';
+import 'package:spliit2go/widgets/stats_charts.dart';
 import 'package:spliit2go/sync/outbox.dart';
 import 'package:spliit2go/widgets/money.dart';
 
@@ -151,7 +153,8 @@ void main() {
     expect(labelOf('Bea').monogram, isA<Monogram>());
     final groceries = find.ancestor(of: find.text('Groceries'), matching: find.byType(MonogramLabel));
     expect((tester.widget<MonogramLabel>(groceries.last).monogram as CategoryIconGlyph).category?.name, 'Groceries');
-    expect(find.byType(GroupedSection), findsNWidgets(3));
+    // The group, daily burn rate, by category, fair share, by participant.
+    expect(find.byType(GroupedSection), findsNWidgets(5));
     expect(find.byType(Card), findsNothing);
     expect(
         tester.getTopLeft(find.textContaining('Settling up is not spending')).dy,
@@ -334,4 +337,157 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1));
     });
   }
+
+
+  // The analytics: a date range that drives every section, and a
+  // category's drill-down.
+  Expense dated(String id, int cents, DateTime date, {int category = 9}) => Expense(
+        id: id,
+        groupId: 'g1',
+        title: 'Expense $id',
+        amountCents: cents,
+        paidBy: 'alex',
+        category: category,
+        paidFor: const [
+          ExpenseShare(participantId: 'alex', shares: 1),
+          ExpenseShare(participantId: 'bea', shares: 1),
+        ],
+        date: date,
+      );
+
+  Future<AppDatabase> rangedDb() async {
+    final now = DateTime.now();
+    final db = AppDatabase(NativeDatabase.memory());
+    await db.replaceServerExpenses('g1', [
+      dated('today', 4000, DateTime(now.year, now.month, now.day)),
+      dated('old', 6000, DateTime(now.year, now.month, now.day - 30), category: 4),
+      dated('oldGroceries', 1000, DateTime(now.year, now.month, now.day - 40)),
+    ]);
+    return db;
+  }
+
+  void tallView(WidgetTester tester) {
+    tester.view.physicalSize = const Size(800, 3000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+  }
+
+  testWidgets('the range chips drive every section', (tester) async {
+    tallView(tester);
+    final db = await rangedDb();
+    addTearDown(db.close);
+    await pumpStats(tester, db);
+
+    for (final chip in ['All time', 'Today', 'Last 7 days', 'Custom range']) {
+      expect(find.widgetWithText(ChoiceChip, chip), findsOneWidget, reason: chip);
+    }
+    expect(headline('\$110.00'), findsOneWidget);
+    expect(find.text('Daily burn rate'), findsOneWidget);
+    expect(find.text('3 active days'), findsOneWidget);
+    expect(find.text('Fair share'), findsOneWidget);
+    expect(find.text('Movies'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Last 7 days'));
+    await tester.pumpAndSettle();
+    expect(headline('\$40.00'), findsOneWidget);
+    expect(find.text('1 active day'), findsOneWidget);
+    // Movies was 30 days ago: out of the range, and out of the list.
+    expect(find.text('Movies'), findsNothing);
+    expect(find.text('Top category: Groceries'), findsNWidgets(2));
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Today'));
+    await tester.pumpAndSettle();
+    expect(headline('\$40.00'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'All time'));
+    await tester.pumpAndSettle();
+    expect(headline('\$110.00'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+  });
+
+  testWidgets('a range with no spending says so, and keeps the chips', (tester) async {
+    tallView(tester);
+    final now = DateTime.now();
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.replaceServerExpenses('g1', [dated('old', 6000, DateTime(now.year, now.month, now.day - 30))]);
+    await pumpStats(tester, db);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Today'));
+    await tester.pumpAndSettle();
+    expect(find.text('No spending in this range'), findsOneWidget);
+    expect(find.text('No expenses yet.'), findsNothing);
+    expect(find.byType(GroupedSection), findsNothing);
+    expect(find.widgetWithText(ChoiceChip, 'All time'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+  });
+
+  testWidgets('Custom range opens the date range picker', (tester) async {
+    tallView(tester);
+    final db = await rangedDb();
+    addTearDown(db.close);
+    await pumpStats(tester, db);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Custom range'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DateRangePickerDialog), findsOneWidget);
+    // Closing it without a range leaves the one there was.
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(find.byType(DateRangePickerDialog), findsNothing);
+    expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All time')).selected, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+  });
+
+  testWidgets('a category row drills down to its expenses in the range', (tester) async {
+    tallView(tester);
+    final db = await rangedDb();
+    addTearDown(db.close);
+    await pumpStats(tester, db);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Last 7 days'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Groceries'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CategoryExpensesScreen), findsOneWidget);
+    expect(find.text('Expense today'), findsOneWidget);
+    // Groceries too, but before the range.
+    expect(find.text('Expense oldGroceries'), findsNothing);
+    expect(find.text('Expense old'), findsNothing);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'All time'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Groceries'));
+    await tester.pumpAndSettle();
+    expect(find.text('Expense today'), findsOneWidget);
+    expect(find.text('Expense oldGroceries'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+  });
+
+  testWidgets('a donut slice drills down too', (tester) async {
+    tallView(tester);
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    // One category, so the whole donut is its slice.
+    await db.replaceServerExpenses('g1', [dated('e1', 4000, DateTime(2026, 9, 1), category: 4)]);
+    await pumpStats(tester, db);
+
+    final donut = find.byType(CategoryDonutChart);
+    expect(donut, findsOneWidget);
+    // On the ring, left of the hole.
+    final box = tester.getRect(donut);
+    await tester.tapAt(Offset(box.center.dx - box.height * 0.39, box.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.byType(CategoryExpensesScreen), findsOneWidget);
+    expect(find.text('Expense e1'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
+  });
 }

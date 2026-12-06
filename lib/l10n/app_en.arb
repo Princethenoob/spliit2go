@@ -316,6 +316,63 @@
       }
     }
   },
+  "statsRangeAllTime": "All time",
+  "statsRangeToday": "Today",
+  "statsRangeLast7Days": "Last 7 days",
+  "statsRangeCustom": "Custom range",
+  "statsRangeCustomValue": "{start} – {end}",
+  "@statsRangeCustomValue": {
+    "description": "The Custom range chip once a range is picked: its first and last day.",
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "statsRangeEmptyTitle": "No spending in this range",
+  "statsRangeEmptyBody": "Pick another date range to see its stats.",
+  "statsSectionBurnRate": "Daily burn rate",
+  "statsBurnRateLabel": "Average per active day",
+  "statsBurnRateActiveDays": "{count, plural, =1{1 active day} other{{count} active days}}",
+  "@statsBurnRateActiveDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statsBurnRateFooter": "An active day has at least one expense. The bars are the group's spending each day.",
+  "statsDailyChartLabel": "Group spending per day",
+  "statsCategoryFooter": "Tap a category to see its expenses in this range.",
+  "statsSectionFairShare": "Fair share",
+  "statsFairSharePaid": "Total paid",
+  "statsFairShareConsumed": "Actual share consumed",
+  "statsFairShareFooter": "What each person paid next to their part of every expense they're in, as its split divides it.",
+  "statsTopCategory": "Top category: {category}",
+  "@statsTopCategory": {
+    "description": "Under a participant on Stats: the category most of their share went to.",
+    "placeholders": {
+      "category": {
+        "type": "String"
+      }
+    }
+  },
+  "statsChartValue": "{label}: {amount}",
+  "@statsChartValue": {
+    "description": "A chart's tooltip: what a bar is, and its amount.",
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "statsCategoryExpensesEmpty": "No expenses in this category for this range.",
   "activityTitle": "Activity",
   "activityEmpty": "There is not yet any activity in your group.",
   "activityOpenNeedsConnection": "Opening this expense needs a connection.",
